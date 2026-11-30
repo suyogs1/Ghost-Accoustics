@@ -40,7 +40,8 @@ export type FrameErrorCode =
   | 'BudgetExceeded'
   | 'BadSync'
   | 'BadLength'
-  | 'BadCrc';
+  | 'BadCrc'
+  | 'BadFlags';
 
 export class FrameError extends Error {
   readonly code: FrameErrorCode;
@@ -111,6 +112,7 @@ export function decodeFrame(bytes: Uint8Array): DecodeResult {
   if (bytes[7] !== bytes.length - FRAME_OVERHEAD_BYTES) return { ok: false, error: 'BadLength' };
   const end = bytes.length - CRC_BYTES;
   if (crc32(bytes, 0, end) !== view.getUint32(end)) return { ok: false, error: 'BadCrc' };
+  if ((bytes[5]! & RESERVED_FLAG_MASK) !== 0) return { ok: false, error: 'BadFlags' };
   return {
     ok: true,
     frame: {

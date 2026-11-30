@@ -8,7 +8,7 @@ export interface NoiseResult {
   readonly corruptedBits: number;
   readonly totalBits: number;
   /** Why the decoder rejected the frame, when it did. */
-  readonly error?: 'BadSync' | 'BadLength' | 'BadCrc';
+  readonly error?: 'BadSync' | 'BadLength' | 'BadCrc' | 'BadFlags';
   /** Delivered although bits were flipped: a CRC-32 collision. */
   readonly undetectedCorruption: boolean;
   readonly receivedHex: string;

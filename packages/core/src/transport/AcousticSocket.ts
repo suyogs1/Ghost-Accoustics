@@ -82,7 +82,7 @@ export type DropReason =
   | 'half-duplex'
   | 'not-for-me'
   | 'own-frame'
-  | Extract<FrameErrorCode, 'BadSync' | 'BadLength' | 'BadCrc'>;
+  | Extract<FrameErrorCode, 'BadSync' | 'BadLength' | 'BadCrc' | 'BadFlags'>;
 
 export interface DropEvent {
   readonly reason: DropReason;
@@ -434,7 +434,7 @@ export class AcousticSocket extends TypedEmitter<SocketEvents> {
 
     if ((frame.flags & Flags.ACK) !== 0) {
       if (
-        (frame.flags & Flags.NACK) === 0 &&
+        frame.flags === Flags.ACK &&
         frame.opcode === CoreOpcode.ACK &&
         frame.dst === this.peerByte &&
         frame.payload.length === 0

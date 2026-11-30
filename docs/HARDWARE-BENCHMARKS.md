@@ -42,7 +42,9 @@ $$\text{SNR}_{\text{dB}} = 20 \log_{10}\left(\frac{\text{RMS}_{\text{in-band}}}{
 
 ---
 
-## 3. Empirical Profile Benchmarks
+## 3. Observed Preliminary Hardware Measurements
+
+> **Note on Scope:** Continuous CI verifies protocol, framing, schema-compiler, and Stop-and-Wait ARQ invariants via 20+ `fast-check` property-based test suites (`pnpm test:pbt`). The acoustic figures below represent **observed preliminary hardware measurements** from initial live-device runs (desktop laptop + mobile browser over HTTPS, `n >= 5` frames per distance/profile configuration) rather than automated lab regression runs.
 
 | Profile | Carrier Band | Tested Distances | Measured SNR | Airtime (16 B frame) | ARQ Loss | Notes |
 | --- | --- | --- | --- | --- | --- | --- |

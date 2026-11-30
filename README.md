@@ -46,9 +46,9 @@ GhostAcoustics is a TypeScript monorepo and protocol toolkit for building short-
 
 ---
 
-## Empirical Hardware Benchmarks
+## Observed Preliminary Hardware Measurements
 
-Measured on real speaker-to-microphone hardware using the bundled `ggwave` WASM modulator (see [docs/HARDWARE-BENCHMARKS.md](docs/HARDWARE-BENCHMARKS.md) for the full test methodology, distances, SNR formula, and v1 limitations):
+Preliminary live-device measurements recorded on speaker-to-microphone hardware using the bundled `ggwave` WASM modulator (desktop laptop + mobile browser over HTTPS, `n >= 5` frames per configuration). Continuous CI covers protocol, framing, and ARQ property-based invariants (`pnpm test:pbt`), while these acoustic figures represent preliminary live-device runs—see [docs/HARDWARE-BENCHMARKS.md](docs/HARDWARE-BENCHMARKS.md) for the full test methodology, distances, SNR formula, and v1 limitations:
 
 | Profile | Carrier Band | Range | Measured SNR | Airtime (16B frame) | ARQ Loss | Notes |
 | --- | --- | --- | --- | --- | --- | --- |

@@ -1,7 +1,17 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import * as fc from 'fast-check';
-import { AcousticSocket, CoreOpcode, Flags, LoopbackBus, LoopbackChannel, encodeFrame } from '../src/index';
+import {
+  AcousticSocket,
+  CRC_BYTES,
+  CoreOpcode,
+  Flags,
+  LoopbackBus,
+  LoopbackChannel,
+  crc32,
+  decodeFrame,
+  encodeFrame,
+} from '../src/index';
 import type { Frame } from '../src/index';
 import { runProperty } from '../test-utils/pbt';
 
@@ -136,6 +146,70 @@ test('ARQ: rejects ACK frames with wrong opcode', async () => {
   }
 });
 
+test('decodeFrame: rejects frames with non-zero reserved flag bits (0xf0)', () => {
+  const bytes = encodeFrame({
+    src: 10,
+    dst: 20,
+    seq: 1,
+    flags: 0,
+    opcode: OPCODE,
+    payload: Uint8Array.of(0xab),
+  });
+  for (const bit of [0x10, 0x20, 0x40, 0x80, 0xf0]) {
+    const tampered = bytes.slice();
+    tampered[5] = bit;
+    const end = tampered.length - CRC_BYTES;
+    new DataView(tampered.buffer).setUint32(end, crc32(tampered, 0, end));
+    const decoded = decodeFrame(tampered);
+    assert.deepEqual(decoded, { ok: false, error: 'BadFlags' });
+  }
+});
+
+test('ARQ: rejects ACK frames with Flags.ACK | Flags.BROADCAST', async () => {
+  const bus = new LoopbackBus();
+  const aliceByte = 10;
+  const targetByte = 20;
+  const a = new AcousticSocket({
+    peerId: 'alice',
+    peerByte: aliceByte,
+    mode: 'loopback',
+    loopback: { bus },
+    ...FAST,
+    maxRetries: 0,
+    ackMarginMs: 30,
+  });
+  const injector = new LoopbackChannel({ bus });
+  await injector.start(() => undefined);
+  await a.start();
+
+  let ackEvents = 0;
+  a.on('ack', () => {
+    ackEvents++;
+  });
+
+  try {
+    const result = await a.send(targetByte, OPCODE, Uint8Array.of(0x77), {
+      onTransmit: ({ seq }) => {
+        setTimeout(() => {
+          const ackBroadcastFrame: Frame = {
+            src: targetByte,
+            dst: aliceByte,
+            seq,
+            flags: Flags.ACK | Flags.BROADCAST,
+            opcode: CoreOpcode.ACK,
+            payload: new Uint8Array(0),
+          };
+          void injector.transmit(encodeFrame(ackBroadcastFrame, { bitrateBps: FAST.bitrateBps }));
+        }, FAST.drainMs + 2);
+      },
+    });
+    assert.equal(result.delivered, false, 'ACK|BROADCAST frame must not settle send()');
+    assert.equal(ackEvents, 0, 'ACK|BROADCAST frame must not emit ack event');
+  } finally {
+    await Promise.all([a.stop(), injector.stop()]);
+  }
+});
+
 test('ARQ: rejects ACK frames with simultaneous Flags.ACK | Flags.NACK', async () => {
   const bus = new LoopbackBus();
   const aliceByte = 10;
@@ -176,6 +250,70 @@ test('ARQ: rejects ACK frames with simultaneous Flags.ACK | Flags.NACK', async (
     });
     assert.equal(result.delivered, false, 'ACK|NACK frame must not settle send()');
     assert.equal(ackEvents, 0, 'ACK|NACK frame must not emit ack event');
+  } finally {
+    await Promise.all([a.stop(), injector.stop()]);
+  }
+});
+
+test('decodeFrame: rejects frames with non-zero reserved flag bits (0xf0)', () => {
+  const bytes = encodeFrame({
+    src: 10,
+    dst: 20,
+    seq: 1,
+    flags: 0,
+    opcode: OPCODE,
+    payload: Uint8Array.of(0xab),
+  });
+  for (const bit of [0x10, 0x20, 0x40, 0x80, 0xf0]) {
+    const tampered = bytes.slice();
+    tampered[5] = bit;
+    const end = tampered.length - CRC_BYTES;
+    new DataView(tampered.buffer).setUint32(end, crc32(tampered, 0, end));
+    const decoded = decodeFrame(tampered);
+    assert.deepEqual(decoded, { ok: false, error: 'BadFlags' });
+  }
+});
+
+test('ARQ: rejects ACK frames with Flags.ACK | Flags.BROADCAST', async () => {
+  const bus = new LoopbackBus();
+  const aliceByte = 10;
+  const targetByte = 20;
+  const a = new AcousticSocket({
+    peerId: 'alice',
+    peerByte: aliceByte,
+    mode: 'loopback',
+    loopback: { bus },
+    ...FAST,
+    maxRetries: 0,
+    ackMarginMs: 30,
+  });
+  const injector = new LoopbackChannel({ bus });
+  await injector.start(() => undefined);
+  await a.start();
+
+  let ackEvents = 0;
+  a.on('ack', () => {
+    ackEvents++;
+  });
+
+  try {
+    const result = await a.send(targetByte, OPCODE, Uint8Array.of(0x77), {
+      onTransmit: ({ seq }) => {
+        setTimeout(() => {
+          const ackBroadcastFrame: Frame = {
+            src: targetByte,
+            dst: aliceByte,
+            seq,
+            flags: Flags.ACK | Flags.BROADCAST,
+            opcode: CoreOpcode.ACK,
+            payload: new Uint8Array(0),
+          };
+          void injector.transmit(encodeFrame(ackBroadcastFrame, { bitrateBps: FAST.bitrateBps }));
+        }, FAST.drainMs + 2);
+      },
+    });
+    assert.equal(result.delivered, false, 'ACK|BROADCAST frame must not settle send()');
+    assert.equal(ackEvents, 0, 'ACK|BROADCAST frame must not emit ack event');
   } finally {
     await Promise.all([a.stop(), injector.stop()]);
   }
@@ -239,6 +377,70 @@ test('ARQ: rejects malformed ACKs (wrong src, wrong seq, non-empty payload, wron
     });
     assert.equal(result.delivered, false, 'malformed ACKs must not settle send()');
     assert.equal(nonEmptyAckEmitted, false, 'ACK with non-empty payload must be rejected');
+  } finally {
+    await Promise.all([a.stop(), injector.stop()]);
+  }
+});
+
+test('decodeFrame: rejects frames with non-zero reserved flag bits (0xf0)', () => {
+  const bytes = encodeFrame({
+    src: 10,
+    dst: 20,
+    seq: 1,
+    flags: 0,
+    opcode: OPCODE,
+    payload: Uint8Array.of(0xab),
+  });
+  for (const bit of [0x10, 0x20, 0x40, 0x80, 0xf0]) {
+    const tampered = bytes.slice();
+    tampered[5] = bit;
+    const end = tampered.length - CRC_BYTES;
+    new DataView(tampered.buffer).setUint32(end, crc32(tampered, 0, end));
+    const decoded = decodeFrame(tampered);
+    assert.deepEqual(decoded, { ok: false, error: 'BadFlags' });
+  }
+});
+
+test('ARQ: rejects ACK frames with Flags.ACK | Flags.BROADCAST', async () => {
+  const bus = new LoopbackBus();
+  const aliceByte = 10;
+  const targetByte = 20;
+  const a = new AcousticSocket({
+    peerId: 'alice',
+    peerByte: aliceByte,
+    mode: 'loopback',
+    loopback: { bus },
+    ...FAST,
+    maxRetries: 0,
+    ackMarginMs: 30,
+  });
+  const injector = new LoopbackChannel({ bus });
+  await injector.start(() => undefined);
+  await a.start();
+
+  let ackEvents = 0;
+  a.on('ack', () => {
+    ackEvents++;
+  });
+
+  try {
+    const result = await a.send(targetByte, OPCODE, Uint8Array.of(0x77), {
+      onTransmit: ({ seq }) => {
+        setTimeout(() => {
+          const ackBroadcastFrame: Frame = {
+            src: targetByte,
+            dst: aliceByte,
+            seq,
+            flags: Flags.ACK | Flags.BROADCAST,
+            opcode: CoreOpcode.ACK,
+            payload: new Uint8Array(0),
+          };
+          void injector.transmit(encodeFrame(ackBroadcastFrame, { bitrateBps: FAST.bitrateBps }));
+        }, FAST.drainMs + 2);
+      },
+    });
+    assert.equal(result.delivered, false, 'ACK|BROADCAST frame must not settle send()');
+    assert.equal(ackEvents, 0, 'ACK|BROADCAST frame must not emit ack event');
   } finally {
     await Promise.all([a.stop(), injector.stop()]);
   }
