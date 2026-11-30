@@ -433,7 +433,12 @@ export class AcousticSocket extends TypedEmitter<SocketEvents> {
     }
 
     if ((frame.flags & Flags.ACK) !== 0) {
-      if (frame.dst === this.peerByte && frame.payload.length === 0) {
+      if (
+        (frame.flags & Flags.NACK) === 0 &&
+        frame.opcode === CoreOpcode.ACK &&
+        frame.dst === this.peerByte &&
+        frame.payload.length === 0
+      ) {
         const key = (frame.src << 8) | frame.seq;
         this.emit('ack', { src: frame.src, seq: frame.seq, ...(meta ? { rx: meta } : {}) });
         const settle = this.pendingAcks.get(key);

@@ -91,6 +91,96 @@ test('ARQ: reports delivered=false (no duplicates) when the peer is unreachable'
   assert.equal(result.attempts, 3);
 });
 
+test('ARQ: rejects ACK frames with wrong opcode', async () => {
+  const bus = new LoopbackBus();
+  const aliceByte = 10;
+  const targetByte = 20;
+  const a = new AcousticSocket({
+    peerId: 'alice',
+    peerByte: aliceByte,
+    mode: 'loopback',
+    loopback: { bus },
+    ...FAST,
+    maxRetries: 0,
+    ackMarginMs: 30,
+  });
+  const injector = new LoopbackChannel({ bus });
+  await injector.start(() => undefined);
+  await a.start();
+
+  let ackEvents = 0;
+  a.on('ack', () => {
+    ackEvents++;
+  });
+
+  try {
+    const result = await a.send(targetByte, OPCODE, Uint8Array.of(0x55), {
+      onTransmit: ({ seq }) => {
+        setTimeout(() => {
+          const wrongOpcodeAck: Frame = {
+            src: targetByte,
+            dst: aliceByte,
+            seq,
+            flags: Flags.ACK,
+            opcode: CoreOpcode.PING,
+            payload: new Uint8Array(0),
+          };
+          void injector.transmit(encodeFrame(wrongOpcodeAck, { bitrateBps: FAST.bitrateBps }));
+        }, FAST.drainMs + 2);
+      },
+    });
+    assert.equal(result.delivered, false, 'ACK with wrong opcode must not settle send()');
+    assert.equal(ackEvents, 0, 'ACK with wrong opcode must not emit ack event');
+  } finally {
+    await Promise.all([a.stop(), injector.stop()]);
+  }
+});
+
+test('ARQ: rejects ACK frames with simultaneous Flags.ACK | Flags.NACK', async () => {
+  const bus = new LoopbackBus();
+  const aliceByte = 10;
+  const targetByte = 20;
+  const a = new AcousticSocket({
+    peerId: 'alice',
+    peerByte: aliceByte,
+    mode: 'loopback',
+    loopback: { bus },
+    ...FAST,
+    maxRetries: 0,
+    ackMarginMs: 30,
+  });
+  const injector = new LoopbackChannel({ bus });
+  await injector.start(() => undefined);
+  await a.start();
+
+  let ackEvents = 0;
+  a.on('ack', () => {
+    ackEvents++;
+  });
+
+  try {
+    const result = await a.send(targetByte, OPCODE, Uint8Array.of(0x66), {
+      onTransmit: ({ seq }) => {
+        setTimeout(() => {
+          const ackNackFrame: Frame = {
+            src: targetByte,
+            dst: aliceByte,
+            seq,
+            flags: Flags.ACK | Flags.NACK,
+            opcode: CoreOpcode.ACK,
+            payload: new Uint8Array(0),
+          };
+          void injector.transmit(encodeFrame(ackNackFrame, { bitrateBps: FAST.bitrateBps }));
+        }, FAST.drainMs + 2);
+      },
+    });
+    assert.equal(result.delivered, false, 'ACK|NACK frame must not settle send()');
+    assert.equal(ackEvents, 0, 'ACK|NACK frame must not emit ack event');
+  } finally {
+    await Promise.all([a.stop(), injector.stop()]);
+  }
+});
+
 test('ARQ: rejects malformed ACKs (wrong src, wrong seq, non-empty payload, wrong dst, or missing ACK flag)', async () => {
   const bus = new LoopbackBus();
   const aliceByte = 10;
