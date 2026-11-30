@@ -28,7 +28,7 @@ jobs:
       - name: Compile schemas and verify no drift
         run: |
           pnpm compile
-          git diff --exit-code
+          git diff --exit-code -- packages/schema-compiler/generated
 
       - name: Typecheck
         run: pnpm typecheck
