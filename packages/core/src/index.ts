@@ -13,6 +13,7 @@ export type {
   DropEvent,
   DropReason,
   LinkState,
+  MorseBeaconReport,
   ReceivedFrame,
   SendOptions,
   SendResult,
@@ -22,10 +23,14 @@ export type {
 } from './transport/AcousticSocket';
 export { LoopbackBus, LoopbackChannel, defaultLoopbackBus } from './transport/LoopbackChannel';
 export type { LoopbackChannelOptions } from './transport/LoopbackChannel';
+export * from './transport/MorseResurrect';
 export { WebAudioChannel, RAW_AUDIO_CONSTRAINTS } from './transport/WebAudioChannel';
 export type {
   GgwaveFactory,
   GgwaveModule,
   GgwaveParameters,
+  TransmitLayer,
+  TransmitLayerHandle,
+  TransmitLayerInfo,
   WebAudioChannelOptions,
 } from './transport/WebAudioChannel';

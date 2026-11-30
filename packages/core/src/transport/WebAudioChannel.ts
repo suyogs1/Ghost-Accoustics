@@ -2,6 +2,7 @@ import { ACOUSTIC_PROFILES, DEFAULT_PROFILE } from '../profile';
 import type { AcousticProfile } from '../profile';
 import type { AcousticChannel, RxMeta } from './channel';
 import { HauntedMask } from './HauntedMask';
+import { MorseDecoder, playMorse } from './MorseResurrect';
 
 /** Mask fade when the channel is used without a socket calling beginDrain(). */
 const DEFAULT_MASK_FADE_MS = 250;
@@ -41,6 +42,23 @@ export interface GgwaveModule {
 
 export type GgwaveFactory = () => Promise<GgwaveModule>;
 
+/** A sound an app layers under one data transmission (see WebAudioChannelOptions.transmitLayer). */
+export interface TransmitLayerHandle {
+  /** Called when the half-duplex drain begins; finish within durationMs. */
+  fadeOut(durationMs: number): void;
+}
+
+export interface TransmitLayerInfo {
+  readonly profile: AcousticProfile;
+  /** Length of the data playback about to start, in seconds. */
+  readonly durationSeconds: number;
+  /** ggwave transmit volume, 0-100. */
+  readonly volume: number;
+}
+
+/** Starts an extra sound with a data frame, or returns null to add nothing. */
+export type TransmitLayer = (ctx: AudioContext, info: TransmitLayerInfo) => TransmitLayerHandle | null;
+
 export interface WebAudioChannelOptions {
   /** Defaults to the global `ggwave_factory` provided by ggwave.js. */
   readonly ggwaveFactory?: GgwaveFactory;
@@ -60,6 +78,11 @@ export interface WebAudioChannelOptions {
   /** Speaker to use (from enumerateDevices). Ignored where AudioContext.setSinkId is unsupported. */
   readonly outputDeviceId?: string;
   readonly onWarning?: (message: string) => void;
+  /**
+   * Optional app-supplied sound played alongside each data frame (e.g. a themed chime). It must
+   * stay out of the data band, start with playback and fade out inside the drain window.
+   */
+  readonly transmitLayer?: TransmitLayer;
 }
 
 const CAPTURE_CHUNK = 1024;
@@ -124,6 +147,9 @@ export class WebAudioChannel implements AcousticChannel {
   private source: MediaStreamAudioSourceNode | null = null;
   private highpass: [BiquadFilterNode, BiquadFilterNode] | null = null;
   private mask: HauntedMask | null = null;
+  private layer: TransmitLayerHandle | null = null;
+  private morseDecoder: MorseDecoder | null = null;
+  private morseListener: ((text: string) => void) | null = null;
   private profile: AcousticProfile;
 
   constructor(private readonly options: WebAudioChannelOptions = {}) {
@@ -163,6 +189,11 @@ export class WebAudioChannel implements AcousticChannel {
       }
     }
 
+    this.morseDecoder = new MorseDecoder({
+      sampleRate: ctx.sampleRate,
+      onText: (text) => this.morseListener?.(text),
+    });
+
     const url = URL.createObjectURL(new Blob([WORKLET_SOURCE], { type: 'text/javascript' }));
     try {
       await ctx.audioWorklet.addModule(url);
@@ -173,9 +204,11 @@ export class WebAudioChannel implements AcousticChannel {
     node.port.onmessage = (event: MessageEvent<Float32Array>) => {
       if (this.muted || !this.ggwave) {
         this.onsetMs = null;
+        this.morseDecoder?.reset();
         return;
       }
       const chunk = event.data;
+      this.morseDecoder?.push(chunk);
       const nowMs = performance.now();
       this.trackSignal(chunk, ctx.sampleRate, nowMs);
 
@@ -274,6 +307,10 @@ export class WebAudioChannel implements AcousticChannel {
   }
 
   async stop(): Promise<void> {
+    this.layer?.fadeOut(MIN_MASK_FADE_MS);
+    this.layer = null;
+    this.morseDecoder?.reset();
+    this.morseDecoder = null;
     this.mask?.dispose();
     this.mask = null;
     this.source?.disconnect();
@@ -315,10 +352,14 @@ export class WebAudioChannel implements AcousticChannel {
     this.mask?.dispose();
     this.mask = info.atmosphere ? new HauntedMask(ctx, 0.05 + (this.volume / 100) * 0.15) : null;
     const mask = this.mask;
+    this.layer?.fadeOut(MIN_MASK_FADE_MS);
+    this.layer = null;
     try {
       await new Promise<void>((resolve) => {
         source.onended = () => resolve();
         mask?.start();
+        this.layer =
+          this.options.transmitLayer?.(ctx, { profile: this.profile, durationSeconds: buffer.duration, volume: this.volume }) ?? null;
         source.start();
       });
     } finally {
@@ -327,9 +368,22 @@ export class WebAudioChannel implements AcousticChannel {
     }
   }
 
+  /** Beep a Morse message (800 Hz CW). Audible in every profile; the Silent Ghost receive filter will not pass it. */
+  async transmitMorse(text: string): Promise<void> {
+    const ctx = this.ctx;
+    if (!ctx) throw new Error('WebAudioChannel not started');
+    await playMorse(ctx, text, { level: 0.08 + (this.volume / 100) * 0.5 });
+  }
+
+  setMorseListener(listener: ((text: string) => void) | null): void {
+    this.morseListener = listener;
+  }
+
   /** Playback is over and the half-duplex drain window has begun: settle the atmosphere inside it. */
   beginDrain(durationMs: number): void {
     this.mask?.fadeOut(Math.max(MIN_MASK_FADE_MS, durationMs));
+    this.layer?.fadeOut(Math.max(MIN_MASK_FADE_MS, durationMs));
+    this.layer = null;
   }
 
   setProfile(profile: AcousticProfile): void {

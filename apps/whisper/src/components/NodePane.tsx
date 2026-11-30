@@ -1,7 +1,10 @@
+import { ACOUSTIC_PROFILES } from '@ghost-acoustics/core/profile';
+import type { AcousticProfile } from '@ghost-acoustics/core/profile';
 import { useState } from 'react';
 import type { WhisperNode } from '../hooks/useWhisperNode';
 import { hex8, parseNodeId } from '../whisper/text';
 import { ChatStream } from './ChatStream';
+import { TelegraphCard } from './TelegraphCard';
 import { TelemetryPanel } from './TelemetryPanel';
 
 interface IdFieldProps {
@@ -51,11 +54,12 @@ interface Props {
   readonly nodeId: number;
   readonly targetId: number;
   readonly loopback: boolean;
+  readonly profile: AcousticProfile;
   readonly onNodeId: (value: number) => void;
   readonly onTargetId: (value: number) => void;
 }
 
-export function NodePane({ title, idPrefix, node, nodeId, targetId, loopback, onNodeId, onTargetId }: Props) {
+export function NodePane({ title, idPrefix, node, nodeId, targetId, loopback, profile, onNodeId, onTargetId }: Props) {
   const ready = node.status === 'ready';
   const sameId = nodeId === targetId;
 
@@ -94,7 +98,24 @@ export function NodePane({ title, idPrefix, node, nodeId, targetId, loopback, on
       </div>
 
       <ChatStream messages={node.messages} canSend={ready && !sameId} onSend={node.send} />
-      <TelemetryPanel metrics={node.metrics} linkState={node.linkState} loopback={loopback} />
+      <TelemetryPanel
+        metrics={node.metrics}
+        linkState={node.linkState}
+        loopback={loopback}
+        telegraph={
+          <TelegraphCard
+            lines={node.telegraph}
+            busy={node.morseBusy}
+            canSend={ready}
+            blockedReason={
+              ACOUSTIC_PROFILES[profile].ultrasound
+                ? 'Morse is an audible 800 Hz tone; the Silent Ghost receiver filters it out. Switch to Audible Fast or Haunted Mask.'
+                : null
+            }
+            onSend={node.sendMorse}
+          />
+        }
+      />
     </section>
   );
 }

@@ -4,7 +4,12 @@ import { useFrameClock } from '../hooks/useFrameClock';
 import type { AudienceControls } from '../hooks/useAudienceLink';
 import type { StageControls } from '../hooks/useStageLink';
 import { CueButtons } from './CueButtons';
+import { LyricTriggers } from './LyricTriggers';
 import { ReceivedSummary } from './ReceivedSummary';
+import { VirtualLyricListeners } from './VirtualLyricListeners';
+import { VirtualPhones } from './VirtualPhones';
+import { WaveControls } from './WaveControls';
+import { ZoneWavePreview } from './ZoneWavePreview';
 
 interface Props {
   readonly stage: StageControls;
@@ -119,6 +124,29 @@ export function StagePanel({ stage, audience, loopback, volume, onVolume, output
       <section className="card">
         <h2 className="card-title">Cues</h2>
         <CueButtons stage={stage} />
+      </section>
+
+      <section className="card card-wide">
+        <h2 className="card-title">Audience wave</h2>
+        <WaveControls stage={stage} />
+        <ZoneWavePreview stage={stage} />
+        {loopback && (
+          <>
+            <h3 className="subhead">Simulated phones (Loopback)</h3>
+            <VirtualPhones enabled />
+          </>
+        )}
+      </section>
+
+      <section className="card card-wide">
+        <h2 className="card-title">Lyric / commentary sync</h2>
+        <LyricTriggers stage={stage} />
+        {loopback && (
+          <>
+            <h3 className="subhead">Simulated listeners (Loopback)</h3>
+            <VirtualLyricListeners enabled />
+          </>
+        )}
       </section>
 
       <section className="card">

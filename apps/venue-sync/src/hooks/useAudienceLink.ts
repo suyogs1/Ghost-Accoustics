@@ -2,6 +2,10 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { AcousticProfile, AcousticSocket } from '@ghost-acoustics/core';
 import { createAudienceLink } from '../link/links';
 import { decodeVenueFrame } from '../venue/decode';
+import { LyricEngine, idleLyricState } from '../lyrics/LyricEngine';
+import type { LyricState } from '../lyrics/LyricEngine';
+import { IDLE_WAVE, WaveRunner } from '../wave/WaveRunner';
+import type { WaveState } from '../wave/WaveRunner';
 import type { ReceivedEvent } from '../venue/decode';
 
 export type AudienceStatus = 'off' | 'joining' | 'listening' | 'error';
@@ -26,18 +30,29 @@ export interface AudienceControls {
   readonly stats: AudienceStats;
   readonly error: string | null;
   readonly warning: string | null;
+  /** This phone's part of the current audience wave (flashes after zone * stepDelay). */
+  readonly wave: WaveState;
+  /** Where this phone is in the lyric pack (cue-driven, free-running in between). */
+  readonly lyric: LyricState;
   /** Opens the microphone (live) or attaches to the in-memory bus (loopback). Call from a tap. */
   join(): Promise<void>;
   leave(): Promise<void>;
   dismiss(): void;
 }
 
-export function useAudienceLink(loopback: boolean, profile: AcousticProfile): AudienceControls {
+export function useAudienceLink(loopback: boolean, profile: AcousticProfile, zoneIndex: number): AudienceControls {
   const socketRef = useRef<AcousticSocket | null>(null);
   const offRef = useRef<(() => void)[]>([]);
   const joiningRef = useRef<Promise<void> | null>(null);
   const loopbackRef = useRef(loopback);
   const profileRef = useRef(profile);
+  const zoneRef = useRef(zoneIndex);
+  const [wave, setWave] = useState<WaveState>(IDLE_WAVE);
+  const runnerRef = useRef<WaveRunner | null>(null);
+  runnerRef.current ??= new WaveRunner(setWave);
+  const [lyric, setLyric] = useState<LyricState>(idleLyricState);
+  const lyricRef = useRef<LyricEngine | null>(null);
+  lyricRef.current ??= new LyricEngine(setLyric);
 
   const [status, setStatus] = useState<AudienceStatus>('off');
   const [event, setEvent] = useState<ReceivedEvent | null>(null);
@@ -59,6 +74,8 @@ export function useAudienceLink(loopback: boolean, profile: AcousticProfile): Au
   }, []);
 
   const leave = useCallback(async () => {
+    runnerRef.current?.reset();
+    lyricRef.current?.reset();
     await teardown();
     setStatus('off');
   }, [teardown]);
@@ -74,6 +91,11 @@ export function useAudienceLink(loopback: boolean, profile: AcousticProfile): Au
       socket.on('packet', (frame) => {
         const decoded = decodeVenueFrame(frame);
         if (!decoded) return;
+        if (decoded.kind === 'wave') {
+          // T0 is taken inside arm(): the moment this packet decoded.
+          runnerRef.current?.arm(decoded.wave, zoneRef.current, { arrivedAt: decoded.arrivedAt, crc: decoded.crc });
+        }
+        if (decoded.kind === 'lyric') lyricRef.current?.sync(decoded.lyric, decoded.arrivedAt);
         setEvent(decoded);
         setEventCount((n) => n + 1);
         setHistory((prev) => [decoded, ...prev].slice(0, HISTORY_LIMIT));
@@ -104,6 +126,19 @@ export function useAudienceLink(loopback: boolean, profile: AcousticProfile): Au
     }
   }, []);
 
+  useEffect(() => {
+    zoneRef.current = zoneIndex;
+  }, [zoneIndex]);
+
+  useEffect(() => {
+    const runner = runnerRef.current;
+    const lyrics = lyricRef.current;
+    return () => {
+      runner?.cancel();
+      lyrics?.reset();
+    };
+  }, []);
+
   // The receive filter follows the profile live, without rejoining.
   useEffect(() => {
     profileRef.current = profile;
@@ -128,6 +163,8 @@ export function useAudienceLink(loopback: boolean, profile: AcousticProfile): Au
     stats,
     error,
     warning,
+    wave,
+    lyric,
     join,
     leave,
     dismiss: () => setEvent(null),

@@ -30,6 +30,10 @@ export interface AcousticChannel {
   getAnalyser?(): AnalyserNode | null;
   /** Switch transmission profile (modulation band, receive filter, atmosphere). */
   setProfile?(profile: AcousticProfile): void;
+  /** Play a Morse (CW) beacon, e.g. "SOS". Resolves when the last beep has ended. Optional. */
+  transmitMorse?(text: string): Promise<void>;
+  /** Receive Morse beacons heard by the channel. Pass null to stop. Optional. */
+  setMorseListener?(listener: ((text: string) => void) | null): void;
   /** Called as soon as playback ends; the channel should settle audio effects within durationMs. */
   beginDrain?(durationMs: number): void;
 }

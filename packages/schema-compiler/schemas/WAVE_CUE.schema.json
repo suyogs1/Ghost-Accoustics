@@ -1,0 +1,11 @@
+{
+  "name": "WAVE_CUE",
+  "opcode": "0x12",
+  "description": "Audience wave: every phone flashes waveColor for holdMs, delayed by its zone number times stepDelayMs.",
+  "fields": [
+    { "name": "cueId", "type": "uint16", "description": "Wave sequence identifier" },
+    { "name": "waveColor", "type": "uint8", "description": "Palette index (0-255) for the wave light" },
+    { "name": "stepDelayMs", "type": "uint16", "description": "Stagger per zone in milliseconds, e.g. 400" },
+    { "name": "holdMs", "type": "uint16", "description": "How long each phone holds the pulse in milliseconds, e.g. 600" }
+  ]
+}

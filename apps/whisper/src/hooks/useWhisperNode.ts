@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { AcousticSocket, LoopbackChannel, WebAudioChannel } from '@ghost-acoustics/core';
+import { AcousticSocket, LoopbackChannel, WebAudioChannel, normalizeMorseText, textToMorse } from '@ghost-acoustics/core';
 import type { AcousticProfile, LinkState, LoopbackBus } from '@ghost-acoustics/core';
 import { Opcode } from '@ghost-acoustics/schema-compiler/generated/opcodes';
 import {
@@ -83,6 +83,17 @@ export interface NodeOptions {
   readonly profile: AcousticProfile;
 }
 
+/** One line of the telegraph terminal. */
+export interface TelegraphLine {
+  readonly id: number;
+  readonly direction: 'tx' | 'rx' | 'err';
+  readonly text: string;
+  /** Dots and dashes. */
+  readonly morse: string;
+  readonly at: number;
+  readonly durationMs?: number;
+}
+
 export interface WhisperNode {
   readonly status: NodeStatus;
   readonly linkState: LinkState;
@@ -95,6 +106,10 @@ export interface WhisperNode {
   /** Opens the speaker and microphone (live). Call from a tap. */
   start(): Promise<void>;
   send(text: string): void;
+  /** Resurrection fallback: beep a 1-4 character code in Morse. */
+  sendMorse(text: string): void;
+  readonly morseBusy: boolean;
+  readonly telegraph: readonly TelegraphLine[];
 }
 
 function describeError(err: unknown): string {
@@ -126,6 +141,14 @@ export function useWhisperNode(options: NodeOptions): WhisperNode {
   const [analyser, setAnalyser] = useState<AnalyserNode | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [warning, setWarning] = useState<string | null>(null);
+  const [telegraph, setTelegraph] = useState<readonly TelegraphLine[]>([]);
+  const [morseBusy, setMorseBusy] = useState(false);
+  const telegraphIdRef = useRef(0);
+  const addTelegraph = useCallback((line: Omit<TelegraphLine, 'id' | 'at'>) => {
+    telegraphIdRef.current += 1;
+    const entry: TelegraphLine = { ...line, id: telegraphIdRef.current, at: Date.now() };
+    setTelegraph((prev) => [...prev, entry].slice(-12));
+  }, []);
 
   useEffect(() => {
     targetRef.current = options.targetId;
@@ -153,6 +176,8 @@ export function useWhisperNode(options: NodeOptions): WhisperNode {
     setAnalyser(null);
     setError(null);
     setWarning(null);
+    setTelegraph([]);
+    setMorseBusy(false);
     if (!enabled) return;
 
     let live: WebAudioChannel | null = null;
@@ -187,6 +212,9 @@ export function useWhisperNode(options: NodeOptions): WhisperNode {
       }),
       socket.on('ack', ({ rx }) => {
         if (rx?.snrDb !== undefined) setMetrics((m) => ({ ...m, snrDb: rx.snrDb ?? null }));
+      }),
+      socket.on('morse_detected', (text) => {
+        addTelegraph({ direction: 'rx', text, morse: textToMorse(text) });
       }),
       socket.on('drop', ({ reason }) => {
         if (reason === 'BadCrc' || reason === 'BadLength' || reason === 'BadSync') {
@@ -238,7 +266,7 @@ export function useWhisperNode(options: NodeOptions): WhisperNode {
       // Let an in-flight start() settle before stopping so nothing stays attached to the bus.
       void (ready ?? Promise.resolve()).catch(() => undefined).then(() => socket.stop());
     };
-  }, [kind, nodeId, name, bus, spectrum, enabled, patch]);
+  }, [kind, nodeId, name, bus, spectrum, enabled, patch, addTelegraph]);
 
   useEffect(() => {
     loopRef.current?.setLossRate(options.lossPercent / 100);
@@ -344,5 +372,26 @@ export function useWhisperNode(options: NodeOptions): WhisperNode {
     [patch],
   );
 
-  return { status, linkState, messages, metrics, analyser, error, warning, start, send };
+  const sendMorse = useCallback(
+    (raw: string) => {
+      const socket = socketRef.current;
+      if (!socket) return;
+      let text: string;
+      try {
+        text = normalizeMorseText(raw);
+      } catch (err) {
+        addTelegraph({ direction: 'err', text: raw, morse: err instanceof Error ? err.message : String(err) });
+        return;
+      }
+      setMorseBusy(true);
+      socket
+        .transmitMorseBeacon(text)
+        .then((report) => addTelegraph({ direction: 'tx', text: report.text, morse: report.morse, durationMs: Math.round(report.measuredMs) }))
+        .catch((err: unknown) => addTelegraph({ direction: 'err', text, morse: err instanceof Error ? err.message : String(err) }))
+        .finally(() => setMorseBusy(false));
+    },
+    [addTelegraph],
+  );
+
+  return { status, linkState, messages, metrics, analyser, error, warning, start, send, sendMorse, morseBusy, telegraph };
 }

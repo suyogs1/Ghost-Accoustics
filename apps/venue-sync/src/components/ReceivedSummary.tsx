@@ -32,10 +32,29 @@ export function ReceivedSummary({ event, stats, loopback, compact = false }: Pro
     );
   }
 
-  const isCue = event.kind === 'cue';
-  const headline = isCue ? stageStateName(event.cue.stageState) : `ALERT ${severityName(event.beacon.severity)}`;
-  const subline = isCue ? `Cue #${event.cue.cueId}` : `Alert #${event.beacon.alertId}, sender battery ${event.beacon.batteryPct}%`;
-  const accent = isCue ? event.cue.accentColor : null;
+  let headline: string;
+  let subline: string;
+  let accent: number | null = null;
+  switch (event.kind) {
+    case 'cue':
+      headline = stageStateName(event.cue.stageState);
+      subline = `Cue #${event.cue.cueId}`;
+      accent = event.cue.accentColor;
+      break;
+    case 'wave':
+      headline = `WAVE #${event.wave.cueId}`;
+      subline = `step ${event.wave.stepDelayMs} ms, hold ${event.wave.holdMs} ms`;
+      accent = event.wave.waveColor;
+      break;
+    case 'lyric':
+      headline = `LYRIC SYNC`;
+      subline = `Song #${event.lyric.songId}, stanza ${event.lyric.stanzaIdx}, line ${event.lyric.lineIdx}`;
+      break;
+    case 'emergency':
+      headline = `ALERT ${severityName(event.beacon.severity)}`;
+      subline = `Alert #${event.beacon.alertId}, sender battery ${event.beacon.batteryPct}%`;
+      break;
+  }
 
   return (
     <section className="card" aria-live="polite">

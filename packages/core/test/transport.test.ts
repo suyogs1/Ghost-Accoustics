@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import * as fc from 'fast-check';
-import { AcousticSocket, LoopbackBus, LoopbackChannel } from '../src/index';
+import { AcousticSocket, CoreOpcode, Flags, LoopbackBus, LoopbackChannel, encodeFrame } from '../src/index';
+import type { Frame } from '../src/index';
 import { runProperty } from '../test-utils/pbt';
 
 const SUITE = 'core';
@@ -88,4 +89,133 @@ test('ARQ: reports delivered=false (no duplicates) when the peer is unreachable'
   await a.stop();
   assert.equal(result.delivered, false);
   assert.equal(result.attempts, 3);
+});
+
+test('ARQ: rejects malformed ACKs (wrong src, wrong seq, non-empty payload, wrong dst, or missing ACK flag)', async () => {
+  const bus = new LoopbackBus();
+  const aliceByte = 10;
+  const targetByte = 20;
+  const a = new AcousticSocket({
+    peerId: 'alice',
+    peerByte: aliceByte,
+    mode: 'loopback',
+    loopback: { bus },
+    ...FAST,
+    maxRetries: 0,
+    ackMarginMs: 30,
+  });
+  const injector = new LoopbackChannel({ bus });
+  await injector.start(() => undefined);
+  await a.start();
+
+  const nonEmptyAck = encodeFrame(
+    { src: targetByte, dst: aliceByte, seq: 0, flags: Flags.ACK, opcode: CoreOpcode.ACK, payload: Uint8Array.of(0x42) },
+    { bitrateBps: FAST.bitrateBps },
+  );
+  void nonEmptyAck;
+
+  let nonEmptyAckEmitted = false;
+  a.on('ack', (ev) => {
+    if (ev.src === targetByte) {
+      // Only a matching-seq ACK with non-empty payload would be a protocol violation here;
+      // wrong-seq / wrong-src ACKs are still valid ACKs for other conversations, just not this send().
+      nonEmptyAckEmitted = ev.seq === expectedSeq;
+    }
+  });
+  let expectedSeq = -1;
+
+  try {
+    const result = await a.send(targetByte, OPCODE, Uint8Array.of(0x7f), {
+      onTransmit: ({ seq }) => {
+        expectedSeq = seq;
+        setTimeout(() => {
+          const malformed: Frame[] = [
+            // Wrong src
+            { src: targetByte + 1, dst: aliceByte, seq, flags: Flags.ACK, opcode: CoreOpcode.ACK, payload: new Uint8Array(0) },
+            // Wrong seq
+            { src: targetByte, dst: aliceByte, seq: (seq + 1) & 0xff, flags: Flags.ACK, opcode: CoreOpcode.ACK, payload: new Uint8Array(0) },
+            // Non-empty payload
+            { src: targetByte, dst: aliceByte, seq, flags: Flags.ACK, opcode: CoreOpcode.ACK, payload: Uint8Array.of(0x42) },
+            // Wrong dst
+            { src: targetByte, dst: aliceByte + 1, seq, flags: Flags.ACK, opcode: CoreOpcode.ACK, payload: new Uint8Array(0) },
+            // Missing ACK flag
+            { src: targetByte, dst: aliceByte, seq, flags: 0, opcode: CoreOpcode.ACK, payload: new Uint8Array(0) },
+          ];
+          for (const frame of malformed) {
+            void injector.transmit(encodeFrame(frame, { bitrateBps: FAST.bitrateBps }));
+          }
+        }, FAST.drainMs + 2);
+      },
+    });
+    assert.equal(result.delivered, false, 'malformed ACKs must not settle send()');
+    assert.equal(nonEmptyAckEmitted, false, 'ACK with non-empty payload must be rejected');
+  } finally {
+    await Promise.all([a.stop(), injector.stop()]);
+  }
+});
+
+test('PBT: malformed ACKs with arbitrary wrong src, wrong seq, or non-empty payload never settle send()', async () => {
+  await runProperty(
+    SUITE,
+    'Reject malformed ACKs',
+    fc.asyncProperty(
+      fc.integer({ min: 1, max: 254 }),
+      fc.integer({ min: 1, max: 255 }),
+      fc.uint8Array({ minLength: 1, maxLength: 16 }),
+      async (srcDelta, seqDelta, nonEmptyPayload) => {
+        const bus = new LoopbackBus();
+        const aliceByte = 10;
+        const targetByte = 20;
+        const wrongSrc = ((targetByte - 1 + srcDelta) % 255) + 1;
+        const finalWrongSrc = wrongSrc === aliceByte ? (wrongSrc % 255) + 1 : wrongSrc;
+
+        const a = new AcousticSocket({
+          peerId: 'alice',
+          peerByte: aliceByte,
+          mode: 'loopback',
+          loopback: { bus },
+          ...FAST,
+          maxRetries: 0,
+          ackMarginMs: 25,
+        });
+        const injector = new LoopbackChannel({ bus });
+        await injector.start(() => undefined);
+        await a.start();
+
+        let expectedSeq = -1;
+        let nonEmptyAckEmitted = false;
+        a.on('ack', (ev) => {
+          if (ev.src === targetByte && ev.seq === expectedSeq) {
+            nonEmptyAckEmitted = true;
+          }
+        });
+
+        try {
+          const result = await a.send(targetByte, OPCODE, Uint8Array.of(0x01), {
+            onTransmit: ({ seq }) => {
+              expectedSeq = seq;
+              setTimeout(() => {
+                const wrongSeq = (seq + seqDelta) & 0xff;
+                const badFrames: Frame[] = [
+                  ...(finalWrongSrc !== targetByte
+                    ? [{ src: finalWrongSrc, dst: aliceByte, seq, flags: Flags.ACK, opcode: CoreOpcode.ACK, payload: new Uint8Array(0) }]
+                    : []),
+                  { src: targetByte, dst: aliceByte, seq: wrongSeq, flags: Flags.ACK, opcode: CoreOpcode.ACK, payload: new Uint8Array(0) },
+                  { src: targetByte, dst: aliceByte, seq, flags: Flags.ACK, opcode: CoreOpcode.ACK, payload: nonEmptyPayload },
+                ];
+                for (const frame of badFrames) {
+                  void injector.transmit(encodeFrame(frame, { bitrateBps: FAST.bitrateBps }));
+                }
+              }, FAST.drainMs + 2);
+            },
+          });
+          assert.equal(result.delivered, false);
+          assert.equal(nonEmptyAckEmitted, false);
+        } finally {
+          await Promise.all([a.stop(), injector.stop()]);
+        }
+      },
+    ),
+    { numRuns: 20 },
+  );
 });

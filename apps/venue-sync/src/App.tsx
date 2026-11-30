@@ -6,10 +6,12 @@ import { AudiencePanel } from './components/AudiencePanel';
 import { EmergencyOverlay } from './components/EmergencyOverlay';
 import { ProfileSelector } from './components/ProfileSelector';
 import { StagePanel } from './components/StagePanel';
+import { WaveFlashOverlay } from './components/WaveFlashOverlay';
 import { useAudienceLink } from './hooks/useAudienceLink';
 import { useStageLink } from './hooks/useStageLink';
 import { useWakeLock } from './hooks/useWakeLock';
 import { effectForState, paletteColor, readableTextOn } from './venue/cues';
+import { useStoredZone } from './wave/zones';
 
 type Role = 'stage' | 'audience';
 
@@ -19,9 +21,10 @@ export function App() {
   const [volume, setVolume] = useState(50);
   const [outputDeviceId, setOutputDeviceId] = useState<string | undefined>(undefined);
   const [profile, setProfile] = useState<AcousticProfile>(DEFAULT_PROFILE);
+  const [zone, setZone] = useStoredZone();
 
   const stage = useStageLink(loopback, volume, outputDeviceId, profile);
-  const audience = useAudienceLink(loopback, profile);
+  const audience = useAudienceLink(loopback, profile, zone);
   const { status: audienceStatus, join: joinAudience, leave: leaveAudience } = audience;
 
   // Loopback: the stage screen carries a live audience preview, so a solo judge sees both ends.
@@ -83,10 +86,11 @@ export function App() {
             onOutputDevice={setOutputDeviceId}
           />
         ) : (
-          <AudiencePanel audience={audience} stage={stage} loopback={loopback} />
+          <AudiencePanel audience={audience} stage={stage} loopback={loopback} zone={zone} onZone={setZone} />
         )}
       </main>
 
+      {role === 'audience' && <WaveFlashOverlay wave={audience.wave} />}
       {emergency && <EmergencyOverlay key={audience.eventCount} event={emergency} onDismiss={audience.dismiss} />}
     </div>
   );

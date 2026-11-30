@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { BASELINE_BITRATE_BPS, MAX_AIRTIME_SECONDS } from '@ghost-acoustics/core/constants';
 import { AirtimeCalculator } from './airtime';
+import { analyzeSchema, formatAnalysis } from './analyze';
 import { compileSchemas, loadSchemaDir, loadSchemaFile } from './compiler';
 import type { CompiledMessage, LoadedSchema } from './compiler';
 import { emitOpcodes, emitSerializers, emitTypes } from './emit';
@@ -15,11 +16,14 @@ Usage:
       <out>/types.ts, <out>/serializers.ts and <out>/opcodes.ts (default: generated).
   ghostc check <file.schema.json...> [--bitrate <bps>]
       Validate schemas and fail if any frame exceeds the airtime budget (${MAX_AIRTIME_SECONDS.toFixed(1)} s).
+  ghostc analyze <file.schema.json...> [--bitrate <bps>] [--json]
+      Airtime Intelligence: per-field wire cost, framing/payload/CRC airtime split, and
+      design recommendations (narrower IDs, quantization bounds, spare padding bits).
 
 Baseline bitrate: ${BASELINE_BITRATE_BPS} bps.`;
 
 interface ParsedArgs {
-  readonly command: 'compile' | 'check' | 'help';
+  readonly command: 'compile' | 'check' | 'analyze' | 'help';
   readonly positional: readonly string[];
   readonly flags: ReadonlyMap<string, string>;
 }
@@ -30,7 +34,9 @@ function parseArgs(argv: readonly string[]): ParsedArgs {
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i]!;
     if (arg === '-h' || arg === '--help') return { command: 'help', positional, flags };
-    if (arg.startsWith('--')) {
+    if (arg === '--json') {
+      flags.set('json', 'true');
+    } else if (arg.startsWith('--')) {
       const value = argv[i + 1];
       if (value === undefined || value.startsWith('--')) throw new Error(`flag ${arg} needs a value`);
       flags.set(arg.slice(2), value);
@@ -40,7 +46,7 @@ function parseArgs(argv: readonly string[]): ParsedArgs {
     }
   }
   const first = positional[0];
-  if (first === 'compile' || first === 'check') {
+  if (first === 'compile' || first === 'check' || first === 'analyze') {
     return { command: first, positional: positional.slice(1), flags };
   }
   if (first === 'help') return { command: 'help', positional, flags };
@@ -122,6 +128,29 @@ function runCheck(args: ParsedArgs): number {
   return failed ? 1 : 0;
 }
 
+function runAnalyze(args: ParsedArgs): number {
+  if (args.positional.length === 0) {
+    console.error('analyze: no schema files given');
+    return 1;
+  }
+  const calculator = makeCalculator(args.flags);
+  const json = args.flags.get('json') === 'true';
+  const analyses = [];
+  let failed = false;
+  for (const file of args.positional) {
+    try {
+      analyses.push(analyzeSchema(loadSchemaFile(file).schema, calculator));
+    } catch (err) {
+      failed = true;
+      console.error(err instanceof SchemaError ? err.message : `${file}: ${String(err)}`);
+    }
+  }
+  if (json) console.log(JSON.stringify(analyses.length === 1 ? analyses[0] : analyses, null, 2));
+  else console.log(analyses.map(formatAnalysis).join('\n\n'));
+  // Advisory command: only unreadable or invalid schemas fail it. Use `check` to gate on budget.
+  return failed ? 1 : 0;
+}
+
 /** Returns the process exit code. */
 export function runCli(argv: readonly string[]): number {
   try {
@@ -132,6 +161,8 @@ export function runCli(argv: readonly string[]): number {
         return 0;
       case 'check':
         return runCheck(args);
+      case 'analyze':
+        return runAnalyze(args);
       case 'compile':
         return runCompile(args);
     }

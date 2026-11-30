@@ -1,5 +1,6 @@
 import { AcousticSocket, LoopbackBus, WebAudioChannel, peerIdToByte } from '@ghost-acoustics/core';
 import type { AcousticProfile } from '@ghost-acoustics/core';
+import { phantomTollLayer } from '../audio/PhantomToll';
 import { loadGgwave } from './ggwaveLoader';
 
 const STAGE_PEER_ID = 'stage';
@@ -40,6 +41,8 @@ export function createStageLink(options: StageLinkOptions): StageLink {
     ggwaveFactory: loadGgwave,
     receive: false,
     profile: options.profile,
+    // Haunted Mask only: a distant bell tolls under every cue (silent in the other profiles).
+    transmitLayer: phantomTollLayer,
     volume: options.volume,
     ...(options.outputDeviceId !== undefined ? { outputDeviceId: options.outputDeviceId } : {}),
     onWarning: options.onWarning,

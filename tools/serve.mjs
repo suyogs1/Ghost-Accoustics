@@ -20,41 +20,62 @@ const MIME_TYPES = {
 
 const PORT = process.env.PORT ? parseInt(process.env.PORT, 10) : 3000;
 
+function resolveHost(argv, env) {
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i];
+    if (arg === '--host' && argv[i + 1]) return argv[i + 1];
+    if (arg.startsWith('--host=')) return arg.slice('--host='.length);
+  }
+  return env.HOST || '127.0.0.1';
+}
+
+const HOST = resolveHost(process.argv.slice(2), process.env);
+
 const server = http.createServer((req, res) => {
-  let reqPath = req.url.split('?')[0];
+  let reqPath = (req.url ?? '/').split('?')[0];
+  try {
+    reqPath = decodeURIComponent(reqPath);
+  } catch {
+    res.writeHead(400);
+    res.end('Bad Request');
+    return;
+  }
+
   if (reqPath === '/' || reqPath === '/spike') {
     reqPath = '/packages/core/test/physical-spike.html';
   }
 
-  const filePath = path.join(rootDir, reqPath);
+  const resolvedPath = path.resolve(rootDir, reqPath.replace(/^\/+/, ''));
+  const rel = path.relative(rootDir, resolvedPath);
 
-  // Security check: ensure path stays within rootDir
-  if (!filePath.startsWith(rootDir)) {
+  // Security check: ensure resolvedPath stays strictly within rootDir
+  if (rel.startsWith('..') || path.isAbsolute(rel)) {
     res.writeHead(403);
     res.end('Forbidden');
     return;
   }
 
-  fs.stat(filePath, (err, stats) => {
+  fs.stat(resolvedPath, (err, stats) => {
     if (err || !stats.isFile()) {
       res.writeHead(404, { 'Content-Type': 'text/plain' });
       res.end(`File not found: ${reqPath}`);
       return;
     }
 
-    const ext = path.extname(filePath).toLowerCase();
+    const ext = path.extname(resolvedPath).toLowerCase();
     const contentType = MIME_TYPES[ext] || 'application/octet-stream';
 
     res.writeHead(200, {
       'Content-Type': contentType,
       'Access-Control-Allow-Origin': '*',
     });
-    fs.createReadStream(filePath).pipe(res);
+    fs.createReadStream(resolvedPath).pipe(res);
   });
 });
 
-server.listen(PORT, '0.0.0.0', () => {
-  console.log(`GhostAcoustics server running at http://localhost:${PORT}/`);
-  console.log(`Physical Spike URL: http://localhost:${PORT}/packages/core/test/physical-spike.html (or http://localhost:${PORT}/)`);
+server.listen(PORT, HOST, () => {
+  const displayHost = HOST === '0.0.0.0' ? 'localhost' : HOST;
+  console.log(`GhostAcoustics server running at http://${displayHost}:${PORT}/`);
+  console.log(`Physical Spike URL: http://${displayHost}:${PORT}/packages/core/test/physical-spike.html (or http://${displayHost}:${PORT}/)`);
 });
 

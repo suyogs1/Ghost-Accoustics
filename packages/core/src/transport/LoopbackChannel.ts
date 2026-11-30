@@ -1,6 +1,7 @@
 import { estimateAirtimeSeconds } from '../airtime';
 import { BASELINE_BITRATE_BPS } from '../constants';
 import type { AcousticChannel, RxMeta } from './channel';
+import { morseDurationMs } from './MorseResurrect';
 
 /** In-memory medium shared by loopback endpoints (a "room" with no speakers). */
 export class LoopbackBus {
@@ -14,6 +15,13 @@ export class LoopbackBus {
   /** @internal */
   detach(channel: LoopbackChannel): void {
     this.endpoints.delete(channel);
+  }
+
+  /** Delivers a Morse beacon to every listening endpoint except the sender. */
+  broadcastMorse(from: LoopbackChannel, text: string): void {
+    for (const endpoint of this.endpoints) {
+      if (endpoint !== from) endpoint.receiveMorse(text);
+    }
   }
 
   /** Delivers to every listening endpoint except the sender (no self-echo). */
@@ -49,6 +57,7 @@ export class LoopbackChannel implements AcousticChannel {
   private readonly bitrateBps: number;
   private onBytes: ((bytes: Uint8Array, meta?: RxMeta) => void) | null = null;
   private muted = false;
+  private morseListener: ((text: string) => void) | null = null;
   private lossRate: number;
   private readonly random: () => number;
   /** Frames discarded because input was muted (mirrors a gated decoder). */
@@ -92,8 +101,26 @@ export class LoopbackChannel implements AcousticChannel {
     queueMicrotask(() => this.bus.broadcast(this, copy, meta));
   }
 
+  async transmitMorse(text: string): Promise<void> {
+    if (this.simulateAirtime) {
+      await new Promise<void>((resolve) => setTimeout(resolve, morseDurationMs(text)));
+    }
+    queueMicrotask(() => this.bus.broadcastMorse(this, text));
+  }
+
+  setMorseListener(listener: ((text: string) => void) | null): void {
+    this.morseListener = listener;
+  }
+
   muteInput(muted: boolean): void {
     this.muted = muted;
+  }
+
+  /** @internal Called by the bus. */
+  receiveMorse(text: string): void {
+    if (!this.onBytes || this.muted) return;
+    if (this.lossRate > 0 && this.random() < this.lossRate) return;
+    this.morseListener?.(text);
   }
 
   /** @internal Called by the bus. */

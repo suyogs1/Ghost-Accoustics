@@ -759,3 +759,336 @@ select:focus-visible {
     animation: none;
   }
 }
+
+/* ---- mode switch ---- */
+.mode-switch {
+  display: inline-grid;
+  grid-auto-flow: column;
+  gap: 4px;
+  margin-top: 14px;
+  padding: 4px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: #090c12;
+}
+
+.mode-btn {
+  min-height: 44px;
+  padding: 6px 16px;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.mode-btn[aria-pressed='true'] {
+  background: var(--cyan);
+  color: #031a20;
+}
+
+.mode-btn:focus-visible {
+  outline: 3px solid var(--amber);
+  outline-offset: 2px;
+}
+
+.role-switch {
+  justify-self: center;
+  margin-top: 0;
+}
+
+@media (max-width: 560px) {
+  .mode-switch {
+    grid-auto-flow: row;
+    width: 100%;
+  }
+}
+
+/* ---- headless IoT device ---- */
+.device {
+  display: grid;
+  gap: 8px;
+}
+
+.device-body {
+  display: grid;
+  gap: 18px;
+  padding: 18px 20px;
+  border: 1px solid #2a3142;
+  border-radius: 20px;
+  background: linear-gradient(160deg, #1a2030, #0d111a);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06), 0 10px 30px rgba(0, 0, 0, 0.5);
+}
+
+.device-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+}
+
+.device-brand {
+  font-size: 0.75rem;
+  font-weight: 800;
+  letter-spacing: 0.22em;
+  color: var(--muted);
+}
+
+.device-label {
+  font: 600 0.8rem ui-monospace, Consolas, monospace;
+  color: var(--muted);
+}
+
+.led-row {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+
+.led {
+  flex: none;
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  border: 2px solid rgba(255, 255, 255, 0.25);
+}
+
+.led-red {
+  background: radial-gradient(circle at 35% 30%, #ff9a9a, #ff2a3d 55%, #8a0012);
+  animation: led-pulse 1.4s ease-in-out infinite;
+}
+
+.led-green {
+  background: radial-gradient(circle at 35% 30%, #c9ffd9, #2ce36a 55%, #0a7a2e);
+  box-shadow: 0 0 22px 6px rgba(44, 227, 106, 0.55);
+}
+
+@keyframes led-pulse {
+  0%,
+  100% {
+    opacity: 0.45;
+    box-shadow: 0 0 4px 0 rgba(255, 42, 61, 0.3);
+  }
+  50% {
+    opacity: 1;
+    box-shadow: 0 0 22px 7px rgba(255, 42, 61, 0.7);
+  }
+}
+
+.led-label {
+  margin: 0;
+  font-size: 0.68rem;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.led-text {
+  margin: 2px 0 0;
+  font-size: 1.1rem;
+  font-weight: 800;
+}
+
+.led-text.is-wait {
+  color: #ff8d98;
+}
+
+.led-text.is-ok {
+  color: var(--ok);
+}
+
+.device-grille {
+  display: grid;
+  grid-template-columns: repeat(12, 1fr);
+  gap: 5px;
+}
+
+.device-grille span {
+  height: 22px;
+  border-radius: 999px;
+  background: #070a10;
+  box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.8);
+}
+
+.console {
+  margin: 0;
+  min-height: 150px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: #05070b;
+  color: #9dffb4;
+  font: 0.78rem/1.5 ui-monospace, Consolas, monospace;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.iot-kv {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 6px 14px;
+  margin: 10px 0 0;
+  font-size: 0.88rem;
+}
+
+.iot-kv dt {
+  color: var(--muted);
+}
+
+.iot-kv dd {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.metrics dd.is-ok {
+  color: var(--ok);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .led-red {
+    animation: none;
+    box-shadow: 0 0 14px 4px rgba(255, 42, 61, 0.6);
+  }
+}
+
+/* ---- resurrection fallback: acoustic telegraph ---- */
+.telegraph {
+  margin-top: 12px;
+  padding: 10px 12px;
+  border-style: dashed;
+  border-color: rgba(214, 170, 110, 0.55);
+  background: linear-gradient(180deg, rgba(60, 40, 18, 0.35), rgba(14, 17, 23, 0.9));
+}
+
+.telegraph-title {
+  margin: 0;
+}
+
+.telegraph-toggle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 40px;
+  padding: 4px 2px;
+  border: 0;
+  background: none;
+  color: #e6c38f;
+  font: 700 0.78rem/1.2 inherit;
+  font-family: inherit;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  text-align: left;
+  cursor: pointer;
+}
+
+.telegraph-toggle:focus-visible {
+  outline: 3px solid var(--amber);
+  outline-offset: 2px;
+}
+
+.telegraph-caret {
+  margin-left: auto;
+}
+
+.telegraph-icon {
+  flex: none;
+  color: #e6c38f;
+}
+
+.telegraph-body {
+  display: grid;
+  gap: 8px;
+  margin-top: 6px;
+}
+
+.telegraph-body .hint {
+  margin: 0;
+}
+
+.telegraph-form {
+  display: grid;
+  grid-template-columns: 110px 1fr;
+  gap: 8px;
+  align-items: center;
+}
+
+.telegraph-form .btn-wide {
+  grid-column: 1 / -1;
+  margin-top: 0;
+}
+
+.telegraph-input {
+  text-transform: uppercase;
+  letter-spacing: 0.15em;
+  color: #e6c38f;
+}
+
+.telegraph-presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.morse-glyphs {
+  font: 700 1rem ui-monospace, Consolas, monospace;
+  letter-spacing: 0.12em;
+  color: #e6c38f;
+}
+
+.telegraph-log {
+  display: grid;
+  gap: 4px;
+  margin: 8px 0 0;
+  padding: 8px 10px;
+  list-style: none;
+  border-radius: 8px;
+  background: #0c0905;
+  border: 1px solid rgba(214, 170, 110, 0.3);
+  font: 0.8rem/1.5 ui-monospace, Consolas, monospace;
+  color: #f0d7ae;
+  max-height: 180px;
+  overflow-y: auto;
+}
+
+.tg {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.tg-dir {
+  font-weight: 800;
+  min-width: 2ch;
+}
+
+.tg-rx .tg-dir {
+  color: #ffb02e;
+}
+
+.tg-tx .tg-dir {
+  color: #8fd1ff;
+}
+
+.tg-err {
+  color: #ffb3bd;
+}
+
+.tg-text {
+  font-weight: 800;
+  letter-spacing: 0.15em;
+}
+
+.tg-morse {
+  opacity: 0.8;
+  letter-spacing: 0.1em;
+  overflow-wrap: anywhere;
+}
+
+.tg-ms {
+  margin-left: auto;
+  opacity: 0.6;
+}

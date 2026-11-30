@@ -86,3 +86,42 @@ Note: with an 8-byte header and 4-byte trailer, the 4.0 s / 32 byte budget caps 
 
 28. WHEN a commit stages a `*.schema.json` file, THE pre-commit hook (`.kiro/hooks/pre-commit-airtime-guard.sh`) SHALL run `ghostc check` on it and block the commit if any frame exceeds 4.0 s of airtime.
 29. IF the compiler cannot be run, THEN THE hook SHALL block the commit (fail closed).
+
+## Airtime Intelligence Engine (`ghostc analyze`)
+
+`ghostc analyze <file.schema.json...> [--bitrate <bps>] [--json]` explains where a message's airtime goes and how to shrink it. Implementation: `packages/schema-compiler/src/analyze.ts`. The command is advisory: it exits non-zero only for unreadable or invalid schemas; use `ghostc check` to gate on the budget.
+
+### Cost accounting
+
+30. THE analyzer SHALL report, per field, its bits, bytes, airtime in seconds, its share of the payload and its share of the whole frame.
+31. THE analyzer SHALL split the total channel airtime into **Framing Overhead** (8 bytes, 1.00 s), **Payload Cost** (N bytes) and **CRC-32 Integrity** (4 bytes, 0.50 s) at the baseline 64 bps, and SHALL show the total.
+32. THE three parts SHALL add up exactly to the compiled frame bytes and airtime (`framing + payload + crc = total`).
+33. THE analyzer SHALL show padding bits (the unused tail of the last payload byte) separately from data bits.
+34. WHEN a message has a `bytes` field, THE analyzer SHALL cost it at `maxLength` and say so.
+
+### Recommendation rules
+
+Each recommendation carries a severity (`error`, `warn`, `info`), the rule name, the field, and the exact saving. A saving is written `saves <bytes>B (<seconds>s airtime)`, computed as `bytes * 8 / bitrate`.
+
+| Rule | Fires when | Recommendation | Saving |
+|------|-----------|----------------|--------|
+| `over-budget` | frame > 32 B or airtime > 4.0 s | Remove bytes or split the message | n/a |
+| `near-budget` | airtime >= 75% of 4.0 s | Warn; note the 12-byte ACK round trip | n/a |
+| `id-width` | `uint32` field whose name ends in `Id`/`ID` (or is `id`) | Use `uint16` | 2.0B (0.25s airtime) |
+| `wide-int` | any other `uint32` | Use `uint16` if it fits, else quantizedInt with explicit bounds | 2.0B (0.25s airtime) |
+| `quantize-percent` | `uint8`/`uint16` named `*pct`, `*percent`, `*battery`, `*level`, `*volume`, `*progress` | A 0-100 value needs 7 bits: `uint` with `bits=7` | before padding |
+| `quantize-time` | `uint16` named `*ms`, `*delay`, `*duration`, `*hold`, `*interval`, `*timeout` | quantizedInt min 0, max 2550, bits 8 (10 ms steps) | 1.0B (0.125s airtime) |
+| `quantize-int` | any other unquantized `uint16` | Declare the real range with quantizedInt | 0.125B per bit removed |
+| `quantize-bits` | quantizedInt with 16 or more bits | Check the resolution actually needed | 0.125B per bit removed |
+| `enum-width` | `uint8` named `*state`, `*mode`, `*type`, `*kind`, `*severity`, `*status`, `*phase`, `*zone`, `*channel` | With 16 or fewer values use `uint` with `bits=4` | 0.5B before padding |
+| `bytes-cost` | any `bytes` field | Prefer a quantizedInt or enum code; keep `maxLength` small (warn at 8 or more) | n/a |
+| `free-bits` | 4 or more padding bits in the last byte | Fields of that width can be added for free | 0 |
+| `variable-length` | message has a `bytes` field | Airtime shown is the maximum | n/a |
+
+35. THE analyzer SHALL NOT claim a saving it cannot compute: where the saving depends on the real value range, the recommendation SHALL give the rule of thumb (per bit) rather than a total.
+36. THE analyzer SHALL NOT modify any file.
+37. WHERE `--json` is given, THE analyzer SHALL print the full analysis object (fields, breakdown, budget verdict, recommendations) as JSON.
+
+### Reference output
+
+`WAVE_CUE` (`uint16 cueId`, `uint8 waveColor`, `uint16 stepDelayMs`, `uint16 holdMs`): payload 7 B, frame 19 B, 2.375 s (Framing 1.00 s, Payload 0.875 s, CRC 0.50 s). The two millisecond fields trigger `quantize-time` (1.0B each).

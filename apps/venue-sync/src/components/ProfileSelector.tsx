@@ -39,7 +39,7 @@ export function ProfileSelector({ profile, onChange }: Props) {
       </p>
       {profile === 'haunted-atmosphere' && (
         <p className="haunted-note" role="status">
-          <Ghost /> Haunted Mask on: a wind howl plays under every transmission.
+          <Ghost /> Haunted Mask on: a wind howl, and The Phantom Toll (a distant bell), play under every cue.
         </p>
       )}
       {profile === 'silent-ghost' && (

@@ -3,13 +3,18 @@ import type { AcousticProfile, LinkState } from '@ghost-acoustics/core';
 import { Opcode, OPCODE_REGISTRY } from '@ghost-acoustics/schema-compiler/generated/opcodes';
 import {
   EMERGENCY_BEACON_PAYLOAD_BYTES,
+  LYRIC_SYNC_PAYLOAD_BYTES,
   VENUE_CUE_PAYLOAD_BYTES,
+  WAVE_CUE_PAYLOAD_BYTES,
   packEmergencyBeacon,
+  packLyricSync,
   packVenueCue,
+  packWaveCue,
 } from '@ghost-acoustics/schema-compiler/generated/serializers';
 import type { EmergencyBeacon, VenueCue } from '@ghost-acoustics/schema-compiler/generated/types';
 import { createStageLink } from '../link/links';
 import type { StageLink } from '../link/links';
+import { SAMPLE_PACK, findLine, flattenPack } from '../lyrics/pack';
 import { emergencyBeacon } from '../venue/cues';
 
 export interface TxProgress {
@@ -48,8 +53,25 @@ async function readBatteryPct(): Promise<number> {
   }
 }
 
+/** Settings of a wave the stage can trigger. */
+export interface WaveSettings {
+  readonly waveColor: number;
+  readonly stepDelayMs: number;
+  readonly holdMs: number;
+}
+
+/** A wave whose packet has finished playing: phones decode it now and ripple from here. */
+export interface WaveRun extends WaveSettings {
+  readonly cueId: number;
+  /** performance.now() when the packet finished (receivers' T0). */
+  readonly startedAt: number;
+}
+
 export interface StageControls {
   readonly armed: boolean;
+  /** A wave packet is queued or on the air; the ripple starts when it ends. */
+  readonly wavePending: boolean;
+  readonly waveRun: WaveRun | null;
   readonly busy: boolean;
   readonly linkState: LinkState;
   readonly tx: TxProgress;
@@ -62,6 +84,14 @@ export interface StageControls {
   arm(): Promise<void>;
   sendCue(label: string, cue: VenueCue): Promise<void>;
   sendEmergency(label: string): Promise<void>;
+  /** Where the next 'Next line' cue will point; null before any lyric cue. */
+  readonly lyricCursor: { readonly stanzaIdx: number; readonly lineIdx: number } | null;
+  /** Broadcast one LYRIC_SYNC pointing every phone at a line of the pre-loaded pack. */
+  sendLyric(label: string, stanzaIdx: number, lineIdx?: number): Promise<void>;
+  /** Advance one line from the last cue (wraps to the first line after the last). */
+  sendNextLyricLine(): Promise<void>;
+  /** Broadcast one WAVE_CUE; every phone derives its own delay from its zone. */
+  sendWave(settings: WaveSettings): Promise<void>;
   playTestTone(): Promise<void>;
   clearError(): void;
 }
@@ -79,7 +109,13 @@ export function useStageLink(
   const volumeRef = useRef(volume);
   const outputRef = useRef(outputDeviceId);
   const profileRef = useRef(profile);
+  const pendingWaveRef = useRef<(WaveSettings & { cueId: number }) | null>(null);
+  const waveSeqRef = useRef(0);
 
+  const lyricLines = useRef(flattenPack(SAMPLE_PACK));
+  const [lyricCursor, setLyricCursor] = useState<{ stanzaIdx: number; lineIdx: number } | null>(null);
+  const [wavePending, setWavePending] = useState(false);
+  const [waveRun, setWaveRun] = useState<WaveRun | null>(null);
   const [armed, setArmed] = useState(false);
   const [busy, setBusy] = useState(false);
   const [linkState, setLinkState] = useState<LinkState>('IDLE');
@@ -118,6 +154,12 @@ export function useStageLink(
         }
       }),
       link.socket.on('airtime', (event) => {
+        // The wave packet just finished playing. Receivers decode now, so the ripple starts now.
+        if (event.opcode === Opcode.WAVE_CUE && pendingWaveRef.current) {
+          setWaveRun({ ...pendingWaveRef.current, startedAt: performance.now() });
+          pendingWaveRef.current = null;
+          setWavePending(false);
+        }
         setLast({
           label: labelRef.current,
           opcode: event.opcode,
@@ -223,6 +265,42 @@ export function useStageLink(
     [transmit],
   );
 
+  const sendWave = useCallback(
+    async (settings: WaveSettings) => {
+      const payload = new Uint8Array(WAVE_CUE_PAYLOAD_BYTES);
+      waveSeqRef.current = (waveSeqRef.current % 0xffff) + 1;
+      const cueId = waveSeqRef.current;
+      packWaveCue({ cueId, ...settings }, payload);
+      pendingWaveRef.current = { cueId, ...settings };
+      setWavePending(true);
+      setWaveRun(null);
+      await transmit('Audience Wave', Opcode.WAVE_CUE, payload);
+      // If sending failed no airtime event arrives; do not leave the preview waiting.
+      if (pendingWaveRef.current) {
+        pendingWaveRef.current = null;
+        setWavePending(false);
+      }
+    },
+    [transmit],
+  );
+
+  const sendLyric = useCallback(
+    async (label: string, stanzaIdx: number, lineIdx = 0) => {
+      const payload = new Uint8Array(LYRIC_SYNC_PAYLOAD_BYTES);
+      packLyricSync({ songId: SAMPLE_PACK.songId, stanzaIdx, lineIdx }, payload);
+      setLyricCursor({ stanzaIdx, lineIdx });
+      await transmit(label, Opcode.LYRIC_SYNC, payload);
+    },
+    [transmit],
+  );
+
+  const sendNextLyricLine = useCallback(async () => {
+    const lines = lyricLines.current;
+    const current = lyricCursor ? findLine(lines, lyricCursor.stanzaIdx, lyricCursor.lineIdx) : undefined;
+    const next = (current ? lines[current.lineNumber] : undefined) ?? lines[0]!;
+    await sendLyric('Next lyric line', next.stanzaIdx, next.lineIdx);
+  }, [lyricCursor, sendLyric]);
+
   const sendEmergency = useCallback(
     async (label: string) => {
       // Start audio first, synchronously inside the tap: iOS only unlocks audio from a user gesture.
@@ -257,9 +335,15 @@ export function useStageLink(
     warning,
     devices,
     canSelectOutput,
+    wavePending,
+    waveRun,
+    lyricCursor,
+    sendLyric,
+    sendNextLyricLine,
     arm,
     sendCue,
     sendEmergency,
+    sendWave,
     playTestTone,
     clearError: () => setError(null),
   };

@@ -28,6 +28,34 @@ export interface EmergencyBeacon {
 }
 
 /**
+ * WAVE_CUE (opcode 0x12): 7 B payload, 19 B frame, ~2.375 s airtime.
+ * Audience wave: every phone flashes waveColor for holdMs, delayed by its zone number times stepDelayMs.
+ */
+export interface WaveCue {
+  /** Wave sequence identifier (uint16) */
+  cueId: number;
+  /** Palette index (0-255) for the wave light (uint8) */
+  waveColor: number;
+  /** Stagger per zone in milliseconds, e.g. 400 (uint16) */
+  stepDelayMs: number;
+  /** How long each phone holds the pulse in milliseconds, e.g. 600 (uint16) */
+  holdMs: number;
+}
+
+/**
+ * LYRIC_SYNC (opcode 0x13): 3 B payload, 15 B frame, ~1.875 s airtime.
+ * Points every listening phone at one line of a pre-loaded lyric pack. The lyrics themselves never travel over sound.
+ */
+export interface LyricSync {
+  /** Which lyric pack the phone has loaded (uint8) */
+  songId: number;
+  /** Stanza index within the song, from 0 (uint8) */
+  stanzaIdx: number;
+  /** Line index within the stanza, from 0 (uint8) */
+  lineIdx: number;
+}
+
+/**
  * WHISPER_MSG (opcode 0x20): 16 B payload, 28 B frame, ~3.500 s airtime.
  * Addressed text message. The text length is implied by the frame, so shorter messages cost less airtime.
  */
@@ -40,11 +68,27 @@ export interface WhisperMsg {
   text: Uint8Array;
 }
 
+/**
+ * IOT_PROVISION (opcode 0x21): 14 B payload, 26 B frame, ~3.250 s airtime.
+ * Provisioning beacon for a screenless device in earshot. Sent in the clear: anyone who can hear it can read it.
+ */
+export interface IotProvision {
+  /** Device being provisioned; the device ignores beacons for other IDs (uint16) */
+  deviceId: number;
+  /** Token the device stores to join its network (uint32) */
+  networkToken: number;
+  /** Setup key, 0-8 bytes of UTF-8 (bytes, 0..8, length implied by the frame) */
+  setupKey: Uint8Array;
+}
+
 /** Message name -> payload type. */
 export interface MessageTypeMap {
   VENUE_CUE: VenueCue;
   EMERGENCY_BEACON: EmergencyBeacon;
+  WAVE_CUE: WaveCue;
+  LYRIC_SYNC: LyricSync;
   WHISPER_MSG: WhisperMsg;
+  IOT_PROVISION: IotProvision;
 }
 
 export type MessageName = keyof MessageTypeMap;

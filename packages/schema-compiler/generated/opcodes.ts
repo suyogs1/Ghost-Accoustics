@@ -5,7 +5,10 @@
 export const Opcode = {
   VENUE_CUE: 0x10,
   EMERGENCY_BEACON: 0x11,
+  WAVE_CUE: 0x12,
+  LYRIC_SYNC: 0x13,
   WHISPER_MSG: 0x20,
+  IOT_PROVISION: 0x21,
 } as const;
 
 export type OpcodeName = keyof typeof Opcode;
@@ -24,7 +27,10 @@ export interface OpcodeInfo {
 export const OPCODE_REGISTRY: readonly OpcodeInfo[] = [
   { name: 'VENUE_CUE', opcode: 0x10, hex: '0x10', payloadBytes: 4, frameBytes: 16, airtimeSeconds: 2 },
   { name: 'EMERGENCY_BEACON', opcode: 0x11, hex: '0x11', payloadBytes: 4, frameBytes: 16, airtimeSeconds: 2 },
+  { name: 'WAVE_CUE', opcode: 0x12, hex: '0x12', payloadBytes: 7, frameBytes: 19, airtimeSeconds: 2.375 },
+  { name: 'LYRIC_SYNC', opcode: 0x13, hex: '0x13', payloadBytes: 3, frameBytes: 15, airtimeSeconds: 1.875 },
   { name: 'WHISPER_MSG', opcode: 0x20, hex: '0x20', payloadBytes: 16, frameBytes: 28, airtimeSeconds: 3.5 },
+  { name: 'IOT_PROVISION', opcode: 0x21, hex: '0x21', payloadBytes: 14, frameBytes: 26, airtimeSeconds: 3.25 },
 ];
 
 /** Reverse lookup; undefined for unregistered opcodes. */

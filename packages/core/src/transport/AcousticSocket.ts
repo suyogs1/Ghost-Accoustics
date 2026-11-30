@@ -11,10 +11,11 @@ import {
 } from '../constants';
 import { decodeFrame, encodeFrame, peerIdToByte } from '../frame';
 import type { Frame, FrameErrorCode } from '../frame';
-import { DEFAULT_PROFILE } from '../profile';
+import { ACOUSTIC_PROFILES, DEFAULT_PROFILE } from '../profile';
 import type { AcousticProfile } from '../profile';
 import type { AcousticChannel, RxMeta } from './channel';
 import { LoopbackChannel } from './LoopbackChannel';
+import { morseDurationMs, normalizeMorseText, textToMorse } from './MorseResurrect';
 import type { LoopbackChannelOptions } from './LoopbackChannel';
 import { TypedEmitter } from './TypedEmitter';
 import { WebAudioChannel } from './WebAudioChannel';
@@ -61,6 +62,15 @@ export interface SendOptions {
   readonly onTransmit?: (info: TransmitInfo) => void;
 }
 
+/** Result of transmitMorseBeacon(). */
+export interface MorseBeaconReport {
+  readonly text: string;
+  /** Dots and dashes, letters separated by a space. */
+  readonly morse: string;
+  readonly estimatedMs: number;
+  readonly measuredMs: number;
+}
+
 /** Emitted for every ACK addressed to this socket, whether or not a send is waiting on it. */
 export interface AckEvent {
   readonly src: number;
@@ -88,6 +98,8 @@ export interface SendResult {
 }
 
 export interface SocketEvents {
+  /** A Morse (CW) beacon was heard and decoded, e.g. "SOS". */
+  morse_detected: string;
   packet: ReceivedFrame;
   ack: AckEvent;
   airtime: AirtimeEvent;
@@ -119,6 +131,12 @@ export interface AcousticSocketOptions {
   readonly ackTurnaroundPadMs?: number;
   /** Window in which a repeated (src, seq) is treated as a retransmission. Default 30 s. */
   readonly dedupWindowMs?: number;
+  /**
+   * Decide whether a unicast data frame earns an ACK. Default: every intact frame addressed to
+   * this socket. A device that validates the contents (e.g. a provisioning beacon) can return
+   * false to stay silent, so the sender sees a failure instead of a false success.
+   */
+  readonly shouldAck?: (frame: ReceivedFrame) => boolean;
 }
 
 /** Runs async tasks one at a time, in order. A failed task does not block the next. */
@@ -160,6 +178,7 @@ export class AcousticSocket extends TypedEmitter<SocketEvents> {
   private readonly bitrateBps: number;
   private readonly dedupWindowMs: number;
   private readonly ackTurnaroundPadMs: number;
+  private readonly shouldAck: (frame: ReceivedFrame) => boolean;
 
   private linkState: LinkState = 'IDLE';
   private currentProfile: AcousticProfile;
@@ -188,6 +207,7 @@ export class AcousticSocket extends TypedEmitter<SocketEvents> {
     this.bitrateBps = options.bitrateBps ?? BASELINE_BITRATE_BPS;
     this.dedupWindowMs = options.dedupWindowMs ?? 30_000;
     this.ackTurnaroundPadMs = options.ackTurnaroundPadMs ?? 100;
+    this.shouldAck = options.shouldAck ?? (() => true);
     this.seq = Math.floor(Math.random() * 256);
     this.currentProfile = options.profile ?? DEFAULT_PROFILE;
     this.channel =
@@ -229,6 +249,7 @@ export class AcousticSocket extends TypedEmitter<SocketEvents> {
   /** Opens the channel. In live mode this must be called from a user gesture. */
   async start(): Promise<void> {
     if (this.running) return;
+    this.channel.setMorseListener?.((text) => this.onMorse(text));
     await this.channel.start((bytes, meta) => this.onBytes(bytes, meta));
     this.running = true;
     this.setState('LISTENING');
@@ -237,10 +258,35 @@ export class AcousticSocket extends TypedEmitter<SocketEvents> {
   async stop(): Promise<void> {
     if (!this.running) return;
     this.running = false;
+    this.channel.setMorseListener?.(null);
     for (const settle of [...this.pendingAcks.values()]) settle(false);
     this.pendingAcks.clear();
     await this.channel.stop();
     this.setState('IDLE');
+  }
+
+  /**
+   * Resurrection fallback: beep a short code (1-4 characters, A-Z and 0-9) in Morse at 800 Hz.
+   * It follows the same half-duplex rules as a data frame and is queued behind any send in flight.
+   * It needs an audible profile: Silent Ghost's ultrasound receive filter removes 800 Hz.
+   */
+  transmitMorseBeacon(text: string): Promise<MorseBeaconReport> {
+    const clean = normalizeMorseText(text);
+    if (ACOUSTIC_PROFILES[this.currentProfile].ultrasound) {
+      return Promise.reject(new Error('Morse beacons are audible; switch away from the Silent Ghost profile'));
+    }
+    const channel = this.channel;
+    if (!channel.transmitMorse) return Promise.reject(new Error('this channel cannot transmit Morse'));
+    return this.sendQueue.run(() =>
+      this.txMutex.run(async () => {
+        const estimatedMs = morseDurationMs(clean);
+        const measuredMs = await this.withRadio(async (start) => {
+          await channel.transmitMorse!(clean);
+          return now() - start;
+        });
+        return { text: clean, morse: textToMorse(clean), estimatedMs, measuredMs };
+      }),
+    );
   }
 
   /** One-to-many datagram. No ACK is requested or expected. */
@@ -304,14 +350,10 @@ export class AcousticSocket extends TypedEmitter<SocketEvents> {
       const bytes = encodeFrame(frame, { bitrateBps: this.bitrateBps });
       const estimated = estimateAirtimeSeconds(bytes.length, this.bitrateBps);
 
-      this.channel.muteInput(true);
-      this.setState('TRANSMITTING');
-      let report: AirtimeEvent;
-      try {
-        const start = now();
+      const report = await this.withRadio(async (start): Promise<AirtimeEvent> => {
         onStart?.(start, estimated);
         await this.channel.transmit(bytes);
-        report = {
+        return {
           estimated,
           measured: (now() - start) / 1000,
           frameBytes: bytes.length,
@@ -319,17 +361,35 @@ export class AcousticSocket extends TypedEmitter<SocketEvents> {
           kind,
           startedAt: start,
         };
-      } finally {
-        this.setState('DRAINING');
-        const drainMs = this.drainMs + (this.channel.outputLatencyMs?.() ?? 0);
-        this.channel.beginDrain?.(drainMs);
-        await sleep(drainMs);
-        this.channel.muteInput(false);
-        this.setState(this.running ? 'LISTENING' : 'IDLE');
-      }
+      });
       this.emit('airtime', report);
       return report;
     });
+  }
+
+  /**
+   * Half-duplex envelope shared by every kind of transmission: mute the input, play, then keep
+   * it muted through the drain window so the device never decodes its own speaker.
+   */
+  private async withRadio<T>(play: (startedAt: number) => Promise<T>): Promise<T> {
+    this.channel.muteInput(true);
+    this.setState('TRANSMITTING');
+    try {
+      return await play(now());
+    } finally {
+      this.setState('DRAINING');
+      const drainMs = this.drainMs + (this.channel.outputLatencyMs?.() ?? 0);
+      this.channel.beginDrain?.(drainMs);
+      await sleep(drainMs);
+      this.channel.muteInput(false);
+      this.setState(this.running ? 'LISTENING' : 'IDLE');
+    }
+  }
+
+  private onMorse(text: string): void {
+    // Same rule as data: whatever the speaker is doing, the microphone does not count.
+    if (this.linkState === 'TRANSMITTING' || this.linkState === 'DRAINING' || !this.running) return;
+    this.emit('morse_detected', text);
   }
 
   private nextSeq(): number {
@@ -373,8 +433,8 @@ export class AcousticSocket extends TypedEmitter<SocketEvents> {
     }
 
     if ((frame.flags & Flags.ACK) !== 0) {
-      const key = (frame.src << 8) | frame.seq;
-      if (frame.dst === this.peerByte) {
+      if (frame.dst === this.peerByte && frame.payload.length === 0) {
+        const key = (frame.src << 8) | frame.seq;
         this.emit('ack', { src: frame.src, seq: frame.seq, ...(meta ? { rx: meta } : {}) });
         const settle = this.pendingAcks.get(key);
         if (settle) {
@@ -385,11 +445,11 @@ export class AcousticSocket extends TypedEmitter<SocketEvents> {
       return;
     }
 
-    if (!this.isDuplicate(frame)) {
-      this.emit('packet', { ...frame, receivedAtMs: Date.now(), ...(meta ? { rx: meta } : {}) });
-    }
-    // Always re-ACK unicast, even duplicates: our earlier ACK may have been lost.
-    if (frame.dst === this.peerByte) this.scheduleAck(frame.src, frame.seq);
+    const received: ReceivedFrame = { ...frame, receivedAtMs: Date.now(), ...(meta ? { rx: meta } : {}) };
+    if (!this.isDuplicate(frame)) this.emit('packet', received);
+    // Always re-ACK unicast, even duplicates: our earlier ACK may have been lost. A device
+    // that rejected the contents (shouldAck false) stays silent so the sender sees the failure.
+    if (frame.dst === this.peerByte && this.shouldAck(received)) this.scheduleAck(frame.src, frame.seq);
   }
 
   private isDuplicate(frame: Frame): boolean {

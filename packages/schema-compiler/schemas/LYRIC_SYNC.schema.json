@@ -1,0 +1,10 @@
+{
+  "name": "LYRIC_SYNC",
+  "opcode": "0x13",
+  "description": "Points every listening phone at one line of a pre-loaded lyric pack. The lyrics themselves never travel over sound.",
+  "fields": [
+    { "name": "songId", "type": "uint8", "description": "Which lyric pack the phone has loaded" },
+    { "name": "stanzaIdx", "type": "uint8", "description": "Stanza index within the song, from 0" },
+    { "name": "lineIdx", "type": "uint8", "description": "Line index within the stanza, from 0" }
+  ]
+}

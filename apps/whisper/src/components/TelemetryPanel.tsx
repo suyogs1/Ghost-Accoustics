@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import type { LinkState } from '@ghost-acoustics/core';
 import type { ArqMetrics } from '../hooks/useWhisperNode';
 
@@ -5,11 +6,13 @@ interface Props {
   readonly metrics: ArqMetrics;
   readonly linkState: LinkState;
   readonly loopback: boolean;
+  /** Optional card rendered at the bottom of the panel (the telegraph fallback). */
+  readonly telegraph?: ReactNode;
 }
 
 const fmtMs = (ms: number | null): string => (ms === null ? '-' : `${Math.round(ms)} ms`);
 
-export function TelemetryPanel({ metrics, linkState, loopback }: Props) {
+export function TelemetryPanel({ metrics, linkState, loopback, telegraph }: Props) {
   const { lastAirtime } = metrics;
   return (
     <section className="card telemetry" aria-label="Stop-and-Wait ARQ telemetry">
@@ -52,6 +55,7 @@ export function TelemetryPanel({ metrics, linkState, loopback }: Props) {
         Link {linkState}
         {metrics.corrupt > 0 && `, ${metrics.corrupt} corrupt frame${metrics.corrupt === 1 ? '' : 's'} rejected`}
       </p>
+      {telegraph}
     </section>
   );
 }

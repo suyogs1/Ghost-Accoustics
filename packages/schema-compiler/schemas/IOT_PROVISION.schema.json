@@ -1,0 +1,10 @@
+{
+  "name": "IOT_PROVISION",
+  "opcode": "0x21",
+  "description": "Provisioning beacon for a screenless device in earshot. Sent in the clear: anyone who can hear it can read it.",
+  "fields": [
+    { "name": "deviceId", "type": "uint16", "description": "Device being provisioned; the device ignores beacons for other IDs" },
+    { "name": "networkToken", "type": "uint32", "description": "Token the device stores to join its network" },
+    { "name": "setupKey", "type": "bytes", "maxLength": 8, "description": "Setup key, 0-8 bytes of UTF-8" }
+  ]
+}
